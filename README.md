@@ -9,8 +9,6 @@
 ![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
 ![Plateformes](https://img.shields.io/badge/macOS%20%7C%20Windows-lightgrey)
 
-[▶️ Démo en ligne (simulation)](https://nomoreroses.github.io/securedapp/)
-
 </div>
 
 > [!CAUTION]
