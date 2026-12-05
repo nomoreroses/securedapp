@@ -1,73 +1,92 @@
-# React + TypeScript + Vite
+<div align="center">
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+# 🛡️ SecuredApp — Secure Disk Eraser
 
-Currently, two official plugins are available:
+**Effacer un disque externe avant réemploi, don ou revente.**
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+![Electron](https://img.shields.io/badge/Electron-41-47848F?logo=electron&logoColor=white)
+![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
+![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white)
+![Plateformes](https://img.shields.io/badge/macOS%20%7C%20Windows-lightgrey)
 
-## React Compiler
+[▶️ Démo en ligne (simulation)](https://nomoreroses.github.io/securedapp/)
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+</div>
 
-## Expanding the ESLint configuration
+> [!CAUTION]
+> L'effacement est **irréversible**. Vérifiez deux fois le disque choisi.
+> Projet personnel, **pas encore validé sur du matériel réel** après les dernières corrections : testez d'abord sur une clé USB sans importance.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+## 📸 Aperçu
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+Captures du mode démo (disques fictifs).
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+| Accueil | Disque sélectionné |
+|---|---|
+| ![Accueil](docs/screenshots/01-accueil.png) | ![Sélection](docs/screenshots/02-disque-selectionne.png) |
+| **Effacement en cours** | **Terminé** |
+| ![En cours](docs/screenshots/03-effacement.png) | ![Terminé](docs/screenshots/04-termine.png) |
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## ✨ Fonctionnalités
+
+- 🔌 Liste uniquement les disques externes (USB seulement sous Windows)
+- 🔒 Nouvelle vérification du disque juste avant d'effacer
+- ⚠️ Confirmation avant effacement
+- 📜 Journal et état de l'opération
+- ❌ Un effacement interrompu ou refusé est signalé comme un échec
+
+## 🧨 Méthodes d'effacement
+
+| Système | Type | Méthode | Format final |
+|---|---|---|---|
+| macOS | HDD | `diskutil secureErase 4` (3 passes), sinon écriture de zéros | ExFAT |
+| macOS | SSD / flash | 1 passe de zéros sur tout le disque (`dd`) | ExFAT |
+| Windows | Tous (USB) | `diskpart clean all` (zéros) | ExFAT |
+
+### Limites
+
+- Sur un **SSD ou une clé USB**, les blocs de réserve ne sont pas accessibles : un effacement total ne peut pas être garanti. Pour des données sensibles, utilisez l'outil du fabricant (Secure Erase / Sanitize) ou détruisez le support.
+- Aucune **relecture de vérification** ni certificat d'effacement.
+- La barre de progression est **indicative**.
+- Aucune certification (NIST, ANSSI, etc.).
+
+## 🚀 Installation
+
+Prérequis : [Node.js](https://nodejs.org/) 22.12 ou plus récent.
+
+```bash
+git clone https://github.com/nomoreroses/securedapp.git
+cd securedapp
+npm install
+npm run dev        # application de bureau en développement
 ```
 
-You can also install [eslint-plugin-react-x](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://github.com/Rel1cx/eslint-react/tree/main/packages/plugins/eslint-plugin-react-dom) for React-specific lint rules:
+| Commande | Rôle |
+|---|---|
+| `npm run dev` | Lance l'application |
+| `npm run build` | Compile l'interface |
+| `npm run lint` | Vérifie le code |
+| `npm run dist` | Crée l'application macOS (dossier `release/`) |
+| `npm run dist:win` | Crée l'installateur Windows |
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+L'application demande les droits administrateur au moment d'effacer.
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+## 🗂️ Structure
+
 ```
+electron-main.cjs   Détection des disques et effacement
+preload.cjs         Pont sécurisé entre l'interface et le système
+src/App.tsx         Interface
+```
+
+## 🗺️ Pistes d'amélioration
+
+- [ ] Tests sur matériel réel (macOS et Windows)
+- [ ] Progression réelle
+- [ ] Vérification après effacement
+- [ ] Rapport d'effacement exportable
+- [ ] Interface en français
+
+---
+
+Créé avec l'aide d'outils d'IA (Gemini, Claude).

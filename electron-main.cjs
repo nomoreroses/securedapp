@@ -1,6 +1,7 @@
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
-const { exec, spawn } = require('child_process');
+const { exec, execFile } = require('child_process');
+const fs = require('fs');
 const sudo = require('@vscode/sudo-prompt');
 
 let mainWindow;
@@ -41,343 +42,145 @@ app.on('window-all-closed', () => {
   }
 });
 
-ipcMain.handle('list-disks', async () => {
+// Exécute une commande sans privilèges et renvoie sa sortie.
+function run(file, args) {
   return new Promise((resolve, reject) => {
-    if (process.platform === 'win32') {
-      const psCommand = `Get-PhysicalDisk | Where-Object BusType -eq 'USB' | Select-Object DeviceId, FriendlyName, Size, MediaType | ConvertTo-Json`;
-      exec(`powershell.exe -NoProfile -Command "${psCommand}"`, (error, stdout) => {
-        if (error) {
-          reject(error.message);
-          return;
-        }
-        try {
-          if (!stdout.trim()) {
-            resolve([]);
-            return;
-          }
-          let result = JSON.parse(stdout);
-          if (!Array.isArray(result)) {
-            result = [result];
-          }
-          const disks = result.map(disk => ({
-            id: disk.DeviceId.toString(),
-            name: disk.FriendlyName || 'Unknown',
-            size: disk.Size ? (disk.Size / (1000 ** 3)).toFixed(2) + ' GB' : 'Unknown',
-            isSSD: disk.MediaType === 'SSD' || disk.MediaType === 'NVMe'
-          }));
-          resolve(disks);
-        } catch (e) {
-          reject('Failed to parse disks: ' + e.message);
-        }
-      });
-      return;
-    }
-
-    exec('diskutil list external', async (error, stdout) => {
-      if (error) {
-        reject(error.message);
-        return;
-      }
-      
-      const disks = [];
-      const lines = stdout.split('\n');
-
-      for (const line of lines) {
-        if (line.startsWith('/dev/disk')) {
-          const match = line.match(/^(\/dev\/disk\d+)\s/);
-          if (match && !line.includes('synthesized') && !line.includes('virtual')) {
-            disks.push({ id: match[1], name: 'Unknown', size: 'Unknown' });
-          }
-        }
-      }
-
-      // Filter out disk0 and disk1 as a safety measure (System)
-      const safeDisks = disks.filter(d => d.id !== '/dev/disk0' && d.id !== '/dev/disk1');
-
-      // Fetch name, size and type for each external disk
-      for (let disk of safeDisks) {
-        await new Promise((res) => {
-          exec(`diskutil info ${disk.id}`, (err, infoOut) => {
-            if (!err) {
-              const nameMatch = infoOut.match(/Device \/ Media Name:\s+(.*)/);
-              const sizeMatch = infoOut.match(/Disk Size:\s+([^\(]+)/);
-              const solidStateMatch = infoOut.match(/Solid State:\s+(Yes|No)/);
-              
-              if (nameMatch) disk.name = nameMatch[1].trim();
-              if (sizeMatch) disk.size = sizeMatch[1].trim();
-              disk.isSSD = solidStateMatch?.[1] === 'Yes';
-            }
-            res();
-          });
-        });
-      }
-
-      resolve(safeDisks);
+    execFile(file, args, (error, stdout, stderr) => {
+      if (error) reject(new Error(stderr || error.message));
+      else resolve(stdout);
     });
   });
-});
+}
+
+// Exécute une commande avec élévation (invite système).
+function runAsAdmin(command) {
+  return new Promise((resolve) => {
+    sudo.exec(command, { name: 'Secure Disk Eraser' }, (error, stdout, stderr) => {
+      resolve({ error, output: `${stdout || ''}\n${stderr || ''}\n${error ? error.message : ''}` });
+    });
+  });
+}
+
+async function listWindowsDisks() {
+  // Disques USB uniquement, jamais le disque système ni le disque de démarrage.
+  const psCommand = "Get-Disk | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsSystem -and -not $_.IsBoot } | Select-Object Number, FriendlyName, Size | ConvertTo-Json";
+  const stdout = await run('powershell.exe', ['-NoProfile', '-Command', psCommand]);
+  if (!stdout.trim()) return [];
+  return [JSON.parse(stdout)].flat().map((disk) => ({
+    id: String(disk.Number),
+    name: disk.FriendlyName || 'Unknown',
+    size: disk.Size ? (disk.Size / 1000 ** 3).toFixed(2) + ' GB' : 'Unknown',
+  }));
+}
+
+async function listMacDisks() {
+  const stdout = await run('diskutil', ['list', 'external', 'physical']);
+  const ids = stdout
+    .split('\n')
+    .map((line) => line.match(/^(\/dev\/disk\d+)\s/)?.[1])
+    // disk0 / disk1 exclus par sécurité (système)
+    .filter((id) => id && id !== '/dev/disk0' && id !== '/dev/disk1');
+
+  return Promise.all(ids.map(async (id) => {
+    const info = await run('diskutil', ['info', id]);
+    return {
+      id,
+      name: info.match(/Device \/ Media Name:\s+(.*)/)?.[1].trim() || 'Unknown',
+      size: info.match(/Disk Size:\s+([^(]+)/)?.[1].trim() || 'Unknown',
+      isSSD: /Solid State:\s+Yes/.test(info),
+    };
+  }));
+}
+
+function listDisks() {
+  if (process.platform === 'win32') return listWindowsDisks();
+  if (process.platform === 'darwin') return listMacDisks();
+  return Promise.reject(new Error('Unsupported platform (macOS and Windows only).'));
+}
+
+ipcMain.handle('list-disks', () => listDisks());
+
+let isBusy = false;
 
 ipcMain.handle('start-shredding', async (event, diskId) => {
-  return new Promise(async (resolve, reject) => {
-    const log = (msg) => event.sender.send('shredding-log', msg);
-    const progress = (p) => event.sender.send('shredding-progress', p);
-    const setStatus = (msg) => event.sender.send('shredding-status', msg);
-    
-    try {
-      if (process.platform === 'win32') {
-        log(`Starting Secure Erase on Windows Disk ${diskId}`);
-        progress(5);
-        setStatus('Requesting Administrator Privileges...');
-        
-        const fs = require('fs');
-        const scriptContent = `select disk ${diskId}\nclean all\ncreate partition primary\nformat fs=exfat quick\nassign\n`;
-        const scriptPath = path.join(app.getPath('temp'), 'wipe_disk.txt');
-        fs.writeFileSync(scriptPath, scriptContent);
-        
-        log('Executing diskpart wipe (clean all writes zeros to all blocks)...');
-        setStatus('Erasing Disk (Zero Fill)...');
-        
-        let fallbackProgress = 10;
-        const interval = setInterval(() => {
-          if (fallbackProgress < 90) {
-            fallbackProgress += 2;
-            progress(fallbackProgress);
-          }
-        }, 5000);
+  const log = (msg) => event.sender.send('shredding-log', msg);
+  const progress = (p) => event.sender.send('shredding-progress', p);
+  const setStatus = (msg) => event.sender.send('shredding-status', msg);
 
-        sudo.exec(`diskpart /s "${scriptPath}"`, { name: 'Secure Disk Eraser' }, (error, stdout, stderr) => {
-          clearInterval(interval);
-          if (error) {
-            log(`diskpart failed: ${error.message}`);
-            reject(error.message);
-            return;
-          }
-          log('diskpart completed successfully.');
-          progress(100);
-          setStatus('Completed');
-          resolve('Success');
-        });
-        return;
-      }
+  if (isBusy) throw new Error('An erase operation is already running.');
+  isBusy = true;
+  let timer;
 
-      log(`Starting Secure Erase on ${diskId}`);
-      progress(2);
-      setStatus('Identifying Disk Type...');
+  // Progression indicative : les outils système ne remontent pas d'avancement ici.
+  const startProgress = () => {
+    let value = 10;
+    timer = setInterval(() => {
+      if (value < 90) progress((value += 1));
+    }, 5000);
+  };
 
-      const isSSD = await new Promise((res) => {
-        exec(`diskutil info ${diskId}`, (err, infoOut) => {
-          if (!err) {
-            const solidStateMatch = infoOut.match(/Solid State:\s+(Yes|No)/);
-            res(solidStateMatch?.[1] === 'Yes');
-          } else res(false);
-        });
-      });
+  try {
+    // Le processus principal ne fait pas confiance à l'identifiant reçu :
+    // le disque doit figurer dans la liste des disques externes à cet instant.
+    const disk = (await listDisks()).find((d) => d.id === diskId);
+    if (!disk) throw new Error(`Disk ${diskId} is not an eligible external drive.`);
 
-      log(`Disk type detected: ${isSSD ? 'SSD' : 'HDD'}`);
-      progress(5);
-      setStatus('Requesting Administrator Privileges...');
-      
-      const rawDiskId = diskId.replace('/dev/disk', '/dev/rdisk');
-      const sudoOptions = { name: 'Secure Disk Eraser' };
+    log(`Starting erase of ${disk.id} (${disk.name}, ${disk.size})`);
+    progress(5);
+    setStatus('Requesting administrator privileges...');
 
-      if (isSSD) {
-        log('Using SSD-specific Secure Erase Protocol (NIST 800-88)');
-        setStatus('Attempting NVMe Sanitize...');
-        log('Checking nvme-cli availability...');
+    if (process.platform === 'win32') {
+      const scriptPath = path.join(app.getPath('temp'), 'wipe_disk.txt');
+      fs.writeFileSync(scriptPath, `select disk ${disk.id}\nclean all\ncreate partition primary\nformat fs=exfat quick\nassign\n`);
+      log('Running diskpart "clean all" (writes zeros to every sector)...');
+      setStatus('Erasing disk (zero fill)...');
+      startProgress();
+      const { error, output } = await runAsAdmin(`diskpart /s "${scriptPath}"`);
+      if (error) throw new Error(`diskpart failed: ${output.trim()}`);
+    } else {
+      await run('diskutil', ['unmountDisk', 'force', disk.id]);
+      setStatus('Erasing disk...');
+      startProgress();
 
-        const nvmeAvailable = await new Promise((res) => {
-          exec(`which nvme`, (err) => res(!err));
-        });
-
-        let nvmeSuccess = false;
-
-        if (nvmeAvailable) {
-          log('nvme-cli found. Running Block Erase Sanitize (--sanact=4)...');
-          nvmeSuccess = await new Promise((res) => {
-            sudo.exec(`nvme sanitize ${rawDiskId} --sanact=4`, sudoOptions, (err) => {
-              if (err) {
-                log(`nvme sanitize failed: ${err.message}`);
-                res(false);
-              } else {
-                log('Sanitize started. Waiting for completion...');
-                let timeout = setTimeout(() => {
-                   clearInterval(poll);
-                   log('Sanitize polling timed out after 10 minutes.');
-                   res(false);
-                }, 10 * 60 * 1000);
-
-                const poll = setInterval(() => {
-                  exec(`sudo -n nvme sanitize-log ${rawDiskId}`, (e, out) => {
-                    if (out && out.includes('0x101')) { // SSTAT = completed
-                      clearInterval(poll);
-                      clearTimeout(timeout);
-                      log('Block Erase Sanitize completed. Full NAND wiped including OP zone.');
-                      res(true);
-                    }
-                  });
-                }, 3000);
-              }
-            });
-          });
-        } else {
-          log('nvme-cli not found. Skipping NVMe sanitize.');
-        }
-
-        if (!nvmeSuccess) {
-          log('Attempting Crypto Erase (APFS Encrypted + raw zero fill + ExFAT wipe)...');
-          setStatus('Fallback: Crypto Erase in progress...');
-          
-          for (let pass = 1; pass <= 3; pass++) {
-            log(`Crypto Erase Pass ${pass}/3: Formatting as Encrypted APFS...`);
-            progress(10 + (pass - 1) * 25);
-            
-            await new Promise((res, rej) => {
-               sudo.exec(`diskutil eraseDisk "APFS (Encrypted)" "SECURE_TEMP" -passphrase "1234" GPT ${diskId}`, sudoOptions, (err) => {
-                  if (err) {
-                     log(`Warning: Failed to create Encrypted APFS: ${err.message}. Trying standard APFS...`);
-                     sudo.exec(`diskutil eraseDisk APFS "SECURE_TEMP" GPT ${diskId}`, sudoOptions, (err2) => {
-                        err2 ? rej(new Error(`Erase APFS failed: ${err2.message}`)) : res();
-                     });
-                  } else res();
-               });
-            });
-
-            await new Promise(r => setTimeout(r, 2000));
-
-            log(`Crypto Erase Pass ${pass}/3: Filling volume to overwrite blocks...`);
-            setStatus(`Writing random/zero data (Pass ${pass}/3)...`);
-            
-            await new Promise((res) => {
-              let resolved = false;
-              const fill = spawn('sudo', ['-n', 'dd', 'if=/dev/zero', `of=/Volumes/SECURE_TEMP/fill.dat`, 'bs=10m'], {
-                stdio: ['ignore', 'ignore', 'pipe']
-              });
-              
-              let fillProgress = 15 + (pass - 1) * 25;
-              const fillInterval = setInterval(() => {
-                 if (fillProgress < 30 + (pass - 1) * 25) {
-                   fillProgress += 1;
-                   progress(fillProgress);
-                 }
-              }, 3000);
-
-              fill.stderr.on('data', (d) => {
-                if (d.toString().includes('No space left') && !resolved) {
-                  resolved = true;
-                  clearInterval(fillInterval);
-                  res();
-                }
-              });
-              fill.on('close', () => {
-                if (!resolved) {
-                  resolved = true;
-                  clearInterval(fillInterval);
-                  res();
-                }
-              });
-            });
-            
-            log(`Crypto Erase Pass ${pass}/3: Destroying AES Key by formatting to ExFAT...`);
-            await new Promise((res, rej) => {
-              sudo.exec(`diskutil eraseDisk ExFAT "ERASED" GPT ${diskId}`, sudoOptions, (err) => {
-                 err ? rej(new Error(`ExFAT key destruction failed: ${err.message}`)) : res();
-              });
-            });
-            await new Promise(r => setTimeout(r, 2000));
-          }
-        }
+      let erased = false;
+      if (!disk.isSSD) {
+        log('HDD detected: diskutil secureErase level 4 (3-pass)...');
+        const { error } = await runAsAdmin(`diskutil secureErase 4 ${disk.id}`);
+        erased = !error;
+        if (error) log(`secureErase failed, falling back to raw overwrite: ${error.message}`);
       } else {
-        log('Using HDD-specific Secure Erase Protocol (DoD 3-pass)');
-        log(`Attempting native macOS Secure Erase (Level 4: 3-pass DoD)...`);
-        
-        await new Promise((res, rej) => {
-           // We must unmount the disk before raw erase
-           exec(`diskutil unmountDisk force ${diskId}`, (unmountErr) => {
-              if (unmountErr) log(`Notice: Unmount returned ${unmountErr.message}`);
-              
-              setStatus('Erasing Disk (Native DoD 3-pass)...');
-              progress(15);
-              
-              sudo.exec(`diskutil secureErase 4 ${diskId}`, sudoOptions, async (error, stdout, stderr) => {
-                 if (error) {
-                    log(`Warning: diskutil secureErase failed. Error details: ${error.message}`);
-                    log(`Falling back to direct Raw Device overwrite (/dev/rdisk)...`);
-                    
-                    // FALLBACK: Raw dd write
-                    setStatus('Fallback: Raw Block Overwrite...');
-                    progress(20);
-                    
-                    let fallbackProgress = 20;
-                    const interval = setInterval(() => {
-                      if (fallbackProgress < 85) {
-                        fallbackProgress += 2;
-                        progress(fallbackProgress);
-                      }
-                    }, 3000);
-                    
-                    // Using spawn with sudo -n to leverage the already cached sudo ticket
-                    const dd = spawn('sudo', ['-n', 'dd', 'if=/dev/zero', `of=${rawDiskId}`, 'bs=4m'], {
-                       stdio: ['ignore', 'ignore', 'pipe'] // Only capture stderr for progress/errors
-                    });
-
-                    let resolved = false;
-                    dd.stderr.on('data', (data) => {
-                       const msg = data.toString();
-                       if (msg.includes('No space left') && !resolved) {
-                          resolved = true;
-                          log(`Raw overwrite completed successfully (disk full).`);
-                          clearInterval(interval);
-                          res();
-                       }
-                    });
-
-                    dd.on('error', (err) => {
-                       if (!resolved) {
-                          resolved = true;
-                          clearInterval(interval);
-                          rej(new Error(`Fallback Raw Overwrite failed: ${err.message}`));
-                       }
-                    });
-
-                    dd.on('close', (code) => {
-                       if (!resolved) {
-                          resolved = true;
-                          clearInterval(interval);
-                          res();
-                       }
-                    });
-                 } else {
-                    log(`diskutil secureErase completed successfully.`);
-                    res();
-                 }
-              });
-           });
-        });
+        log('SSD detected: single zero pass on the raw device.');
+        log('Note: spare/over-provisioned SSD blocks cannot be guaranteed to be overwritten.');
       }
 
-      // Step 2: Final format to APFS to make it usable again
-      log(`=== Final Step: Formatting for Use ===`);
-      setStatus('Formatting as APFS...');
-      progress(90);
-      
-      await new Promise((res, rej) => {
-         exec(`diskutil eraseDisk APFS "SECURED_DISK" ${diskId}`, (err) => {
-           if (err) rej(new Error(`Final formatting failed: ${err.message}`));
-           else res();
-         });
-      });
-      
-      // We skip the verification step since it requires sudo and 'secureErase 4' already verifies natively.
-      
-      setStatus('Completed');
-      log(`Operation successfully completed. Disk is securely wiped.`);
-      progress(100);
-      resolve('Success');
-      
-    } catch (err) {
-      setStatus('Failed');
-      log(`ERROR: ${err.message}`);
-      reject(err.message);
+      if (!erased) {
+        await run('diskutil', ['unmountDisk', 'force', disk.id]);
+        const rawId = disk.id.replace('/dev/disk', '/dev/rdisk');
+        const { output } = await runAsAdmin(`dd if=/dev/zero of=${rawId} bs=4m`);
+        // dd ne s'arrête "normalement" qu'en atteignant la fin du disque.
+        // Toute autre fin (refus, E/S, débranchement) est un échec.
+        if (!/end of device|No space left on device/i.test(output)) {
+          throw new Error(`Raw overwrite did not reach the end of the disk: ${output.trim()}`);
+        }
+      }
+
+      clearInterval(timer);
+      log('Overwrite finished. Formatting the disk for reuse...');
+      setStatus('Formatting...');
+      progress(95);
+      await run('diskutil', ['eraseDisk', 'ExFAT', 'ERASED', 'GPT', disk.id]);
     }
-  });
+
+    progress(100);
+    setStatus('Completed');
+    log('Erase finished.');
+    return 'Success';
+  } catch (err) {
+    setStatus('Failed');
+    log(`ERROR: ${err.message}`);
+    throw err;
+  } finally {
+    clearInterval(timer);
+    isBusy = false;
+  }
 });
