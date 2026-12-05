@@ -17,6 +17,18 @@ Avant réemploi, don ou revente.
 > L'effacement est **irréversible**. Vérifiez deux fois le disque choisi.
 > Projet personnel, **pas encore validé sur du matériel réel** après les dernières corrections : testez d'abord sur une clé USB sans importance.
 
+## ✨ Bien plus propre qu'un formatage de base
+
+Un formatage rapide réinitialise surtout l'index des fichiers : les données restent souvent **récupérables avec un logiciel gratuit**. SecuredApp les **écrase** avant de reformater.
+
+| | Formatage rapide | SecuredApp |
+|---|:---:|:---:|
+| Disque réutilisable | ✅ | ✅ |
+| Contenu écrasé | ❌ | ✅ |
+| Récupération de fichiers par logiciel (disque dur) | ⚠️ Souvent possible | 🔒 Plus rien à retrouver dans les zones écrasées |
+
+Sur SSD et clé USB, c'est aussi bien plus poussé qu'un formatage rapide, mais des blocs de réserve peuvent échapper à l'écrasement.
+
 ## 🔐 Formatage sécurisé
 
 Plus qu'un formatage rapide : SecuredApp **écrase le contenu du disque** avant de le reformater.
