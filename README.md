@@ -2,7 +2,9 @@
 
 # 🛡️ SecuredApp — Secure Disk Eraser
 
-**Effacer un disque externe avant réemploi, don ou revente.**
+**Formatage sécurisé de disques externes : on écrase, puis on reformate.**
+
+Avant réemploi, don ou revente.
 
 ![Electron](https://img.shields.io/badge/Electron-41-47848F?logo=electron&logoColor=white)
 ![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
@@ -14,6 +16,21 @@
 > [!CAUTION]
 > L'effacement est **irréversible**. Vérifiez deux fois le disque choisi.
 > Projet personnel, **pas encore validé sur du matériel réel** après les dernières corrections : testez d'abord sur une clé USB sans importance.
+
+## 🔐 Formatage sécurisé
+
+Plus qu'un formatage rapide : SecuredApp **écrase le contenu du disque** avant de le reformater.
+
+| | |
+|---|---|
+| 🧨 **Écrasement réel** | Zéros sur disque, ou 3 passes sur disque dur Mac quand `secureErase` est disponible |
+| 🛑 **Pas de faux succès** | Un écrasement refusé ou interrompu est signalé en échec |
+| 🔒 **Disque revérifié** | Seul un disque externe détecté à l'instant peut être effacé |
+| 📚 **Référence** | Écrasement logique, du type visé par le niveau *Clear* du [NIST SP 800-88](https://csrc.nist.gov/pubs/sp/800/88/r2/final) |
+
+> [!IMPORTANT]
+> SecuredApp **n'est ni certifié ni validé** par le NIST ou l'ANSSI, et ne vérifie pas le résultat après écriture.
+> Pour un effacement à prouver (données de santé, obligation contractuelle), utilisez un [produit certifié par l'ANSSI](https://cyber.gouv.fr/offre-de-service/solutions-certifiees-et-qualifiees/comprendre-levaluation-de-securite/certification-de-produits/).
 
 ## 📸 Aperçu
 
