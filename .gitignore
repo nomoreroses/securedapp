@@ -1,0 +1,10 @@
+node_modules/
+dist/
+release/
+out/
+*.log
+.DS_Store
+.env*
+# restes de récupération PhotoRec
+photorec.se*
+recup_dir.*/
