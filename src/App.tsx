@@ -1,12 +1,20 @@
 import { useState, useEffect } from 'react'
 import { HardDrive, ShieldAlert, Loader2, AlertTriangle, ShieldCheck } from 'lucide-react'
 
+type Disk = { id: string; name: string; size: string }
+
+// Données fictives : mode démo dans un navigateur, aucun disque n'est touché.
+const DEMO_DISKS: Disk[] = [
+  { id: '/dev/disk2', name: 'External SSD', size: '1.0 TB' },
+  { id: '/dev/disk3', name: 'USB Flash Drive', size: '32 GB' },
+]
+
 // Extended Window interface to include electronAPI
 declare global {
   interface Window {
-    electronAPI: {
-      listDisks: () => Promise<any>;
-      startShredding: (diskId: string) => Promise<any>;
+    electronAPI?: {
+      listDisks: () => Promise<Disk[]>;
+      startShredding: (diskId: string) => Promise<string>;
       onLog: (callback: (msg: string) => void) => void;
       onProgress: (callback: (progress: number) => void) => void;
       onStatus: (callback: (status: string) => void) => void;
@@ -15,7 +23,9 @@ declare global {
 }
 
 function App() {
-  const [disks, setDisks] = useState<any[]>([])
+  const isDemo = !window.electronAPI
+  const [disks, setDisks] = useState<Disk[]>(isDemo ? DEMO_DISKS : [])
+  const [listError, setListError] = useState('')
   const [selectedDisk, setSelectedDisk] = useState<string>('')
   const [isShredding, setIsShredding] = useState(false)
   const [progress, setProgress] = useState(0)
@@ -23,40 +33,32 @@ function App() {
   const [status, setStatus] = useState<'idle' | 'running' | 'success' | 'error'>('idle')
   const [statusMessage, setStatusMessage] = useState<string>('Ready')
 
-  useEffect(() => {
-    // Load disks on mount
-    refreshDisks()
-    
-    // Listen for progress and logs if running in Electron
-    if (window.electronAPI) {
-      window.electronAPI.onLog((msg) => {
-        setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`])
-      })
-      window.electronAPI.onProgress((p) => {
-        setProgress(p)
-      })
-      window.electronAPI.onStatus((msg) => {
-        setStatusMessage(msg)
-      })
-    }
-  }, [])
-
   const refreshDisks = async () => {
-    if (window.electronAPI) {
-      try {
-        const list = await window.electronAPI.listDisks()
-        setDisks(list)
-      } catch (err) {
-        console.error("Failed to list disks", err)
-      }
-    } else {
-      // Mock for browser dev
-      setDisks([
-        { id: '/dev/disk2', name: 'External SSD', size: '1.0 TB' },
-        { id: '/dev/disk3', name: 'USB Flash Drive', size: '32 GB' }
-      ])
+    if (!window.electronAPI) return
+    try {
+      const list = await window.electronAPI.listDisks()
+      setDisks(list)
+      setSelectedDisk(current => list.some(d => d.id === current) ? current : '')
+      setListError('')
+    } catch (err) {
+      setDisks([])
+      setSelectedDisk('')
+      setListError(err instanceof Error ? err.message : String(err))
     }
   }
+
+  useEffect(() => {
+    // Listen for progress and logs if running in Electron
+    window.electronAPI?.onLog((msg) => {
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ${msg}`])
+    })
+    window.electronAPI?.onProgress(setProgress)
+    window.electronAPI?.onStatus(setStatusMessage)
+    // Load disks on mount
+    window.electronAPI?.listDisks()
+      .then(setDisks)
+      .catch((err: Error) => setListError(err.message))
+  }, [])
 
   const handleStart = async () => {
     if (!selectedDisk) return
@@ -67,8 +69,9 @@ function App() {
 
     setIsShredding(true)
     setStatus('running')
-    setLogs([`[${new Date().toLocaleTimeString()}] Initiating 3-pass Crypto-Shredding on ${selectedDisk}...`])
+    setLogs([`[${new Date().toLocaleTimeString()}] Initiating erase on ${selectedDisk}...`])
     setProgress(0)
+    setStatusMessage(isDemo ? 'Erasing (demo)...' : 'Starting...')
 
     try {
       if (window.electronAPI) {
@@ -77,33 +80,40 @@ function App() {
         setIsShredding(false)
         setProgress(100)
         setStatusMessage('Completed')
-        setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] SUCCESS: SSD has been securely wiped.`])
+        setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] SUCCESS: drive has been erased.`])
       } else {
         // Mock progression for browser dev
         let p = 0;
         const interval = setInterval(() => {
           p += 5;
           setProgress(p);
-          setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] Simulating pass progress... ${p}%`])
+          setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] [DEMO] Simulating erase... ${p}%`])
           if (p >= 100) {
             clearInterval(interval);
             setStatus('success')
             setIsShredding(false)
-            setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] SUCCESS: SSD has been securely wiped.`])
+            setStatusMessage('Completed (demo)')
+            setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] SUCCESS: demo finished, no disk was touched.`])
           }
         }, 500);
       }
-    } catch (err: any) {
+    } catch (err) {
       setStatus('error')
       setIsShredding(false)
       setStatusMessage('Failed')
-      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ERROR: ${err.message || 'An error occurred'}`])
+      setLogs(prev => [...prev, `[${new Date().toLocaleTimeString()}] ERROR: ${err instanceof Error ? err.message : 'An error occurred'}`])
     }
   }
 
   return (
     <div className="min-h-screen bg-[#0f172a] text-slate-200 p-8 pt-12 flex flex-col items-center">
       
+      {isDemo && (
+        <div className="w-full max-w-3xl mb-6 rounded-lg border border-orange-500/40 bg-orange-500/10 px-4 py-2 text-center text-sm text-orange-300">
+          Demo mode: fake drives, nothing is erased.
+        </div>
+      )}
+
       {/* Header */}
       <div className="w-full max-w-3xl mb-8 flex items-center justify-between">
         <div className="flex items-center gap-3">
@@ -112,7 +122,7 @@ function App() {
             Secure Disk Eraser
           </h1>
         </div>
-        <div className="text-sm text-slate-400">Military-Grade Crypto-Shredding</div>
+        <div className="text-sm text-slate-400">External drive wiping</div>
       </div>
 
       <div className="w-full max-w-3xl grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -125,9 +135,9 @@ function App() {
               1. Select Target Drive
             </h2>
             
-            <div className="flex gap-2 mb-4">
+            <div className="flex flex-col gap-2 mb-4">
               <select 
-                className="flex-1 bg-slate-800 border border-slate-700 rounded-lg p-3 text-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50"
+                className="w-full bg-slate-800 border border-slate-700 rounded-lg p-3 text-slate-200 focus:outline-none focus:ring-2 focus:ring-primary-500 disabled:opacity-50"
                 value={selectedDisk}
                 onChange={(e) => setSelectedDisk(e.target.value)}
                 disabled={isShredding}
@@ -140,16 +150,20 @@ function App() {
               <button 
                 onClick={refreshDisks} 
                 disabled={isShredding}
-                className="bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg px-4 transition-colors disabled:opacity-50"
+                className="bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-lg px-4 py-2 transition-colors disabled:opacity-50"
               >
                 Refresh
               </button>
             </div>
 
+            {listError && (
+              <p className="mb-4 text-sm text-red-400">Could not list drives: {listError}</p>
+            )}
+
             <div className="bg-slate-800/50 rounded-lg p-4 text-sm text-slate-400 border border-slate-700/50">
               <p className="flex items-start gap-2">
                 <AlertTriangle className="w-4 h-4 text-orange-400 mt-0.5 shrink-0" />
-                <span>Only external drives are shown. Ensure you have selected the correct NVMe SSD. This process is <strong>IRREVERSIBLE</strong>.</span>
+                <span>Only external drives are shown. Ensure you have selected the correct drive. This process is <strong>IRREVERSIBLE</strong>.</span>
               </p>
             </div>
           </div>
@@ -168,7 +182,7 @@ function App() {
                 {isShredding ? (
                   <>
                     <Loader2 className="w-6 h-6 animate-spin" />
-                    Shredding in Progress...
+                    Erase in progress...
                   </>
                 ) : (
                   <>
@@ -184,7 +198,7 @@ function App() {
         <div className="glass-panel rounded-2xl p-6 shadow-xl flex flex-col gap-4">
           <h2 className="text-xl font-semibold mb-2 flex items-center gap-2">
              <ShieldCheck className="w-5 h-5 text-emerald-400" />
-             2. Destruction Status
+             2. Erase Status
           </h2>
 
           {/* Progress Bar */}
@@ -208,18 +222,19 @@ function App() {
           </div>
 
           {/* Terminal / Logs */}
-          <div className="mt-4 flex-1 bg-[#090e17] rounded-xl border border-slate-700/50 p-4 font-mono text-xs overflow-y-auto min-h-[250px] shadow-inner relative">
+          <div className="mt-4 bg-[#090e17] rounded-xl border border-slate-700/50 p-4 font-mono text-xs overflow-y-auto h-[320px] shadow-inner relative">
             {logs.length === 0 ? (
               <span className="text-slate-600">Waiting for operation to start...</span>
             ) : (
               <div className="flex flex-col gap-1">
                 {logs.map((log, i) => (
                   <span key={i} className={
-                    log.includes('ERROR') ? 'text-danger-400' : 
+                    log.includes('ERROR') ? 'text-red-400' : 
                     log.includes('SUCCESS') ? 'text-emerald-400' : 
                     'text-slate-300'
                   }>{log}</span>
                 ))}
+                <div ref={(el) => el?.scrollIntoView({ block: 'nearest' })} />
               </div>
             )}
           </div>
