@@ -77,14 +77,3 @@ preload.cjs         Pont sécurisé entre l'interface et le système
 src/App.tsx         Interface
 ```
 
-## 🗺️ Pistes d'amélioration
-
-- [ ] Tests sur matériel réel (macOS et Windows)
-- [ ] Progression réelle
-- [ ] Vérification après effacement
-- [ ] Rapport d'effacement exportable
-- [ ] Interface en français
-
----
-
-Créé avec l'aide d'outils d'IA (Gemini, Claude).
